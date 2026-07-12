@@ -18,11 +18,21 @@ export type PublicListing = {
   review_count?: number;
   service_tags?: string[];
   route_stops?: string[];
+  /** @deprecated Prefer `media` — kept for OG / older callers */
   image_urls?: string[];
+  /** Carousel order: videos first, then gallery images (same as iOS). */
+  media: ListingMediaItem[];
   duration_minutes?: number;
   max_guests?: number;
   listing_status?: string;
   is_bookable?: boolean;
+};
+
+export type ListingMediaItem = {
+  kind: "image" | "video";
+  url: string;
+  /** Poster for videos (`type` 3 + `parent_sort`). */
+  posterUrl?: string;
 };
 
 type ApiEnvelope<T> = {
@@ -35,6 +45,7 @@ type PostContent = {
   content: string;
   type: number;
   sort: number;
+  parent_sort?: number | null;
 };
 
 type PostUser = {
@@ -68,6 +79,10 @@ type PostDetail = {
 const CONTENT_TITLE = 1;
 const CONTENT_TEXT = 2;
 const CONTENT_IMAGE = 3;
+const CONTENT_VIDEO = 4;
+
+/** Matches iOS `MarketplaceListingPhotos.maxCount`. */
+const MAX_MEDIA = 6;
 
 export function listingAcceptsBooking(listing: PublicListing): boolean {
   if (listing.is_bookable === false) return false;
@@ -112,13 +127,68 @@ export function cityLine(listing: PublicListing): string | null {
   return city || state || null;
 }
 
-function imageUrlsFromContents(contents: PostContent[]): string[] {
-  return contents
-    .slice()
-    .sort((a, b) => a.sort - b.sort)
-    .filter((c) => c.type === CONTENT_IMAGE && c.content.trim())
-    .map((c) => c.content.trim())
-    .slice(0, 4);
+/** First image or video poster for Open Graph / Twitter cards. */
+export function listingShareImage(listing: PublicListing): string | undefined {
+  for (const item of listing.media) {
+    if (item.kind === "image") return item.url;
+    if (item.posterUrl) return item.posterUrl;
+  }
+  return listing.image_urls?.[0];
+}
+
+/**
+ * Same rules as iOS `AudioConversation` decode:
+ * - type 4 = video (carousel slot)
+ * - type 3 + parent_sort = video poster (not a gallery slot)
+ * - type 3 without parent_sort = gallery image
+ * Order: videos then images, max 6.
+ */
+function mediaFromContents(contents: PostContent[]): ListingMediaItem[] {
+  const sorted = contents.slice().sort((a, b) => a.sort - b.sort);
+
+  const videoURLBySort = new Map<number, string>();
+  for (const c of sorted) {
+    if (c.type !== CONTENT_VIDEO) continue;
+    const url = c.content.trim();
+    if (!url) continue;
+    videoURLBySort.set(c.sort, url);
+  }
+
+  const videos: ListingMediaItem[] = [];
+  const images: ListingMediaItem[] = [];
+  const posterByVideoURL = new Map<string, string>();
+  let slotsUsed = 0;
+
+  for (const c of sorted) {
+    const url = c.content.trim();
+    if (!url) continue;
+
+    if (c.type === CONTENT_VIDEO) {
+      if (slotsUsed >= MAX_MEDIA) continue;
+      videos.push({ kind: "video", url });
+      slotsUsed += 1;
+      continue;
+    }
+
+    if (c.type === CONTENT_IMAGE) {
+      const parentSort = c.parent_sort;
+      if (parentSort != null && videoURLBySort.has(parentSort)) {
+        const videoURL = videoURLBySort.get(parentSort)!;
+        posterByVideoURL.set(videoURL, url);
+        continue;
+      }
+      if (slotsUsed >= MAX_MEDIA) continue;
+      images.push({ kind: "image", url });
+      slotsUsed += 1;
+    }
+  }
+
+  const withPosters = videos.map((v) => ({
+    ...v,
+    posterUrl: posterByVideoURL.get(v.url),
+  }));
+
+  return [...withPosters, ...images].slice(0, MAX_MEDIA);
 }
 
 function mapPostToPublicListing(post: PostDetail): PublicListing {
@@ -133,6 +203,11 @@ function mapPostToPublicListing(post: PostDetail): PublicListing {
 
   const hostName =
     post.user.nickname?.trim() || post.user.username?.trim() || "Creator";
+
+  const media = mediaFromContents(contents);
+  const image_urls = media
+    .filter((m) => m.kind === "image")
+    .map((m) => m.url);
 
   return {
     id: post.id,
@@ -151,7 +226,8 @@ function mapPostToPublicListing(post: PostDetail): PublicListing {
     review_count: post.review_count ?? undefined,
     service_tags: (post.service_tags ?? []).map((t) => t.trim()).filter(Boolean),
     route_stops: (post.route_stops ?? []).map((s) => s.trim()).filter(Boolean),
-    image_urls: imageUrlsFromContents(contents),
+    image_urls,
+    media,
     duration_minutes: post.duration_minutes ?? undefined,
     max_guests: post.max_guests ?? undefined,
     listing_status: post.listing_status?.trim() || undefined,

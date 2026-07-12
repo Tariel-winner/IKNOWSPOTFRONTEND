@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { ListingMediaCarousel } from "@/components/ListingMediaCarousel";
 import { oneLinkUrl } from "@/lib/config";
 import {
   cityLine,
@@ -19,7 +20,6 @@ function hashtag(tag: string) {
 }
 
 export function TripLandingCard({ listing, refCode }: Props) {
-  const hero = listing.image_urls?.[0];
   const city = cityLine(listing);
   const price = formatPrice(listing);
   const duration = formatDuration(listing.duration_minutes);
@@ -36,19 +36,7 @@ export function TripLandingCard({ listing, refCode }: Props) {
 
   return (
     <article className="card">
-      {hero ? (
-        <Image
-          className="hero"
-          src={hero}
-          alt=""
-          width={880}
-          height={660}
-          priority
-          unoptimized
-        />
-      ) : (
-        <div className="hero-placeholder">Trip photo</div>
-      )}
+      <ListingMediaCarousel media={listing.media} title={listing.title} />
 
       <div className="body">
         <div className="creator-row">

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { TripLandingCard } from "@/components/TripLandingCard";
 import { siteUrl } from "@/lib/config";
-import { fetchPublicListing } from "@/lib/listing";
+import { fetchPublicListing, listingShareImage } from "@/lib/listing";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -16,7 +16,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     return { title: "Trip not found — Fikret" };
   }
 
-  const image = listing.image_urls?.[0];
+  const image = listingShareImage(listing);
   const description =
     listing.description?.slice(0, 160) ||
     `Book with ${listing.host_name} on Fikret.`;
